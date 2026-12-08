@@ -1,0 +1,197 @@
+/* Keep native Gradio labels, focus, and controls while matching the portal surfaces. */
+:root { color-scheme: light; }
+html, body, gradio-app { background: #f5f7fb !important; }
+.gradio-container {
+  --navy: #112640;
+  --ink: #17263d;
+  --muted: #68758b;
+  --border: #e2e8f1;
+  --canvas: #f5f7fb;
+  --accent: #2563dd;
+  --body-background-fill: var(--canvas) !important;
+  --body-text-color: var(--ink) !important;
+  --body-text-color-subdued: var(--muted) !important;
+  --background-fill-primary: #fff !important;
+  --background-fill-secondary: var(--canvas) !important;
+  --border-color-primary: var(--border) !important;
+  --border-color-accent: var(--accent) !important;
+  --block-background-fill: #fff !important;
+  --block-border-color: var(--border) !important;
+  --block-label-text-color: var(--muted) !important;
+  --block-info-text-color: var(--muted) !important;
+  --input-background-fill: var(--canvas) !important;
+  --input-background-fill-focus: #fff !important;
+  --input-border-color: var(--border) !important;
+  --input-border-color-focus: var(--accent) !important;
+  --input-placeholder-color: var(--muted) !important;
+  --button-primary-background-fill: var(--accent) !important;
+  --button-primary-background-fill-hover: #194cb6 !important;
+  --button-primary-border-color: var(--accent) !important;
+  --button-primary-text-color: #fff !important;
+  --button-secondary-background-fill: #fff !important;
+  --button-secondary-background-fill-hover: #edf3ff !important;
+  --button-secondary-border-color: var(--border) !important;
+  --button-secondary-text-color: var(--ink) !important;
+  --link-text-color: #164fac !important;
+  --color-accent: var(--accent) !important;
+  --shadow-drop: none !important;
+  --font: Inter, "Segoe UI", Arial, sans-serif !important;
+  color: var(--ink);
+  width: 100%;
+  max-width: none !important;
+  padding: 0 !important;
+}
+.gradio-container :is(main, .main, .contain):has(#resumeiq) {
+  width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important;
+}
+#resumeiq { gap: 0; align-items: stretch; flex-wrap: nowrap; min-height: 100vh; }
+#resumeiq .sidebar {
+  flex: 0 0 244px;
+  width: 244px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 29px 15px 24px;
+  gap: 0;
+  background: var(--navy);
+  color: #fff;
+}
+#resumeiq .brand { color: #fff; padding: 0 13px; font-size: 24px; font-weight: 750; }
+#resumeiq .brand span { color: #fff; margin-right: 5px; font-size: 21px; }
+#resumeiq .brand-caption {
+  color: #a9bcd6; font-size: 10px; font-weight: 700; text-transform: uppercase;
+  padding: 8px 13px 0; margin: 0 0 48px;
+}
+#resumeiq .portal-nav, #resumeiq .role-switch {
+  background: transparent !important; border: 0; box-shadow: none; padding: 0;
+}
+#resumeiq .sidebar .form { background: transparent !important; border: 0; box-shadow: none; }
+#resumeiq .sidebar > .form:has(.portal-nav) { margin-top: 48px; }
+#resumeiq .portal-nav [data-testid="block-info"] { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+#resumeiq .portal-nav .wrap:not([data-testid]) { display: grid; gap: 14px; }
+#resumeiq .sidebar label {
+  position: relative; border: 0; box-shadow: none; margin: 0;
+  font-size: 14px; color: #c5d3e4; cursor: pointer; background: transparent;
+}
+#resumeiq .portal-nav label { width: 100%; padding: 0 28px; min-height: 46px; border-radius: 10px; }
+#resumeiq .sidebar label span { color: inherit; }
+#resumeiq .sidebar label:has(input:checked) { color: white; background: #294565; font-weight: 700; }
+#resumeiq .sidebar label:hover { background: #233e5e; }
+#resumeiq .sidebar label:has(input:focus-visible) { outline: 2px solid #b6d2ff; outline-offset: -2px; }
+#resumeiq .sidebar input[type="radio"] { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+#resumeiq .role-footer { flex: 0 0 auto !important; min-width: 0 !important; margin: auto 7px 0; padding: 18px 6px 0; border-top: 1px solid #38506d; gap: 6px; }
+#resumeiq .role-switch [data-testid="block-info"], #resumeiq .role-switch label { color: #c5d3e4; font-size: 12px; }
+#resumeiq .role-switch label { min-height: 36px; border-radius: 7px; padding: 0 11px; }
+#resumeiq .local-note { color: #a9bcd6; font-size: 11px; margin: 0; }
+#resumeiq .main-area { flex: 1; min-width: 0; background: var(--canvas); }
+#resumeiq .workspace, #resumeiq .portal-page { gap: 0; min-width: 0; }
+#resumeiq .page-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 14px; background: #fff; border-bottom: 1px solid var(--border);
+  padding: 22px clamp(22px, 3vw, 48px); min-height: 94px;
+}
+#resumeiq .page-heading > .block { min-width: 0 !important; flex: 1; }
+#resumeiq h1 { margin: 0; font-size: clamp(24px, 2.2vw, 28px); font-weight: 750; line-height: 1.2; color: var(--ink); }
+#resumeiq h2 { margin: 0; font-size: 20px; font-weight: 740; line-height: 1.25; color: var(--ink); }
+#resumeiq h3 { margin: 0; font-size: 16px; font-weight: 720; color: var(--ink); }
+#resumeiq .page-heading p, #resumeiq .section-card h2 + p { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+#resumeiq .page-body { padding: 34px clamp(22px, 3vw, 48px) 48px; gap: 24px; }
+#resumeiq .section-card, #resumeiq .stat-card {
+  background: #fff; border: 1px solid #edf0f6; border-radius: 15px; padding: 23px 24px; min-width: 0;
+}
+#resumeiq .section-card { gap: 15px; }
+#resumeiq .bar { gap: 12px; align-items: end; }
+#resumeiq .split { gap: 22px; align-items: stretch; }
+#resumeiq .split > .column { min-width: 0 !important; }
+#resumeiq .stack { gap: 21px; }
+#resumeiq .details-form { max-width: 860px; }
+#resumeiq .html-container { min-width: 0; padding: 0 !important; }
+#resumeiq [data-testid="block-info"] {
+  background: transparent; border: 0; box-shadow: none; padding: 0;
+  color: var(--muted); font-size: 12px; font-weight: 650;
+}
+#resumeiq .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 20px; }
+#resumeiq .stat-card { min-height: 138px; padding: 19px 20px; }
+.stat-label { color: #586984; font-size: 13px; font-weight: 650; }
+#resumeiq .stat-card strong { display: block; margin: 8px 0 7px; font-size: 34px; line-height: 1.15; letter-spacing: -.6px; color: var(--ink); }
+#resumeiq .stat-card p { color: var(--muted); font-size: 12px; margin: 0; }
+#resumeiq .hero { padding: 26px 30px; border-radius: 15px; background: linear-gradient(105deg, #1f58ca, #2867de); gap: 19px; }
+#resumeiq .hero h2 { font-size: 26px; color: #fff; }
+#resumeiq .hero p { color: #f3f7ff; margin: 8px 0 0; font-size: 14px; }
+#resumeiq .hero button { align-self: start; }
+#resumeiq :is(button, a).lg, #resumeiq :is(button, a).sm {
+  flex: 0 0 auto !important; width: max-content !important; min-width: max-content !important;
+  min-height: 40px; border-radius: 9px; font-size: 13px; font-weight: 650;
+  box-shadow: none !important;
+}
+#resumeiq :is(button, input, textarea, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#resumeiq .section-card label { color: var(--ink); }
+#resumeiq .section-card input:not([type="radio"]), #resumeiq .section-card textarea { color: var(--ink); }
+#resumeiq .section-card .form { background: transparent; border: 0; box-shadow: none; gap: 12px; }
+#resumeiq .section-card .form > .block { padding: 0; }
+#resumeiq .feedback { min-height: 0 !important; }
+#resumeiq .feedback:not(:has(p:not(:empty))) { display: none; }
+#resumeiq .job-opening :is(button, button span, button svg) { color: var(--ink) !important; }
+#resumeiq :is(button:disabled, a[aria-disabled="true"]) { color: var(--muted) !important; }
+#resumeiq .resume-upload { max-width: 580px; background: var(--canvas); border: 1px dashed #b6c5da; border-radius: 12px; }
+#resumeiq .resume-upload :is([data-testid="block-info"], legend) {
+  background: transparent; color: var(--ink); border: 0; box-shadow: none;
+}
+#resumeiq .resume-upload .wrap { min-height: 104px; }
+#resumeiq .empty-state, #resumeiq .muted { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0; }
+#resumeiq .empty-state { padding: 14px 0; }
+#resumeiq .table-scroll { overflow-x: auto; max-width: 100%; }
+#resumeiq table { width: 100%; border: 0; border-collapse: collapse; text-align: left; font-size: 14px; }
+#resumeiq th, #resumeiq td { text-align: left; padding: 18px 11px; border: 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+#resumeiq thead th { color: var(--muted); padding: 10px 11px; font-size: 12px; font-weight: 700; }
+#resumeiq tbody th { font-weight: 700; }
+#resumeiq td { color: #53647e; }
+#resumeiq .badge { display: inline-block; padding: 5px 11px; border-radius: 999px; font-size: 12px; line-height: 1.5; font-weight: 700; white-space: nowrap; }
+#resumeiq .blue { color: #174eac; background: #eaf1ff; }
+#resumeiq .green { color: #206b45; background: #e4f3e8; }
+#resumeiq .amber { color: #8a500a; background: #ffefd5; }
+#resumeiq .rose { color: #a02941; background: #fae9ec; }
+#resumeiq .gray { color: #4e5e76; background: #edf0f5; }
+#resumeiq .preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--ink); }
+#resumeiq .resume-text { max-height: 285px; overflow-y: auto; background: var(--canvas); border-radius: 10px; padding: 14px; }
+#resumeiq .job-grid { display: block; }
+#resumeiq .job-grid > .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+#resumeiq .job-grid .column { min-width: 0 !important; }
+#resumeiq .job-grid button { align-self: flex-start; }
+#resumeiq .job-info { display: grid; gap: 8px; }
+#resumeiq .pipeline .stat-card { padding: 6px 0; min-height: 0; border: 0; }
+#resumeiq .pipeline .stat-card strong { font-size: 29px; }
+#resumeiq .screening-bars { display: grid; gap: 14px; margin-top: 3px; }
+#resumeiq .screening-bar { display: grid; grid-template-columns: 84px 1fr 28px; align-items: center; gap: 9px; color: #53647e; font-size: 13px; }
+#resumeiq .screening-bar progress { width: 100%; height: 10px; border: 0; accent-color: var(--accent); }
+#resumeiq .screening-bar progress::-webkit-progress-bar { background: #edf1f7; border-radius: 10px; }
+#resumeiq .screening-bar progress::-webkit-progress-value { background: #5486e5; border-radius: 10px; }
+#resumeiq .screening-bar progress::-moz-progress-bar { background: #5486e5; border-radius: 10px; }
+.gradio-container footer { display: none !important; }
+
+@media (max-width: 1100px) {
+  #resumeiq .sidebar { flex-basis: 214px; width: 214px; }
+  #resumeiq .portal-nav label { padding-inline: 19px; }
+}
+@media (max-width: 760px) {
+  #resumeiq { flex-direction: column; }
+  #resumeiq .sidebar { position: static; width: 100%; height: auto; flex: 0 0 auto; padding: 14px 14px 12px; }
+  #resumeiq .brand, #resumeiq .brand-caption { padding-inline: 5px; }
+  #resumeiq .brand-caption { margin-bottom: 11px; }
+  #resumeiq .sidebar > .form:has(.portal-nav) { margin-top: 6px; }
+  #resumeiq .portal-nav .wrap:not([data-testid]) { display: flex; flex-wrap: wrap; gap: 5px; }
+  #resumeiq .portal-nav label { width: auto; padding: 0 9px; min-height: 36px; }
+  #resumeiq .role-footer { margin: 9px 0 0; padding: 9px 5px 0; gap: 3px; }
+  #resumeiq .page-heading { padding: 17px 16px; }
+  #resumeiq .page-body { padding: 18px 14px 28px; gap: 14px; }
+  #resumeiq .split { flex-direction: column; gap: 14px; }
+  #resumeiq .section-card, #resumeiq .stat-card { padding: 15px; }
+  #resumeiq .stat-grid { gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(133px, 100%), 1fr)); }
+  #resumeiq .table-scroll table { min-width: 430px; }
+}
+@media (max-width: 500px) {
+  #resumeiq .job-grid > .row { grid-template-columns: 1fr; }
+  #resumeiq .page-heading { align-items: start; flex-direction: column; }
+}

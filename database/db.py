@@ -1,9 +1,12 @@
 """ResumeIQ SQLite storage. Local development only: no authentication yet."""
+from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / 'database' / 'resumeiq.db'
+INTERVIEW_STATUSES = ('Requested', 'Scheduled', 'Completed', 'Needs follow-up', 'Cancelled')
 
 
 def connect():
@@ -14,9 +17,15 @@ def connect():
     return con
 
 
+@contextmanager
+def transaction():
+    with closing(connect()) as connection, connection:
+        yield connection
+
+
 def initialize():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with connect() as c:
+    with transaction() as c:
         c.executescript('''
         CREATE TABLE IF NOT EXISTS jobs (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,6 +51,14 @@ def initialize():
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE(job_id,email)
         );
+        CREATE TABLE IF NOT EXISTS interviews (
+          application_id INTEGER PRIMARY KEY REFERENCES applications(id),
+          status TEXT NOT NULL CHECK (
+            status IN ('Requested','Scheduled','Completed','Needs follow-up','Cancelled')
+          ),
+          scheduled_at TEXT,
+          instructions TEXT NOT NULL DEFAULT ''
+        );
         ''')
         n = c.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
         if not n:
@@ -59,25 +76,25 @@ def initialize():
 
 
 def open_jobs():
-    with connect() as c:
+    with transaction() as c:
         return [dict(r) for r in c.execute('SELECT * FROM jobs WHERE status="Open" ORDER BY id DESC')]
 
 
 def all_jobs():
-    with connect() as c:
+    with transaction() as c:
         return [dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY id DESC')]
 
 
 def get_job(job_id):
-    with connect() as c:
+    with transaction() as c:
         row = c.execute('SELECT * FROM jobs WHERE id=?', (int(job_id),)).fetchone()
         return dict(row) if row else None
 
 
 def add_job(title, department, description, requirements):
-    if not all([str(x).strip() for x in (title, department, description, requirements)]):
+    if not all((x or '').strip() for x in (title, department, description, requirements)):
         raise ValueError('Complete all job fields before saving.')
-    with connect() as c:
+    with transaction() as c:
         cur = c.execute('INSERT INTO jobs(title,department,description,requirements) VALUES(?,?,?,?)',
                         (title.strip(),department.strip(),description.strip(),requirements.strip()))
         return cur.lastrowid
@@ -89,7 +106,7 @@ def create_application(job_id, name, email, stored_name, stored_path, resume_tex
         raise ValueError('Enter a name and valid email address.')
     if not resume_text.strip():
         raise ValueError('Could not extract text from this resume. Please use a text-based PDF or DOCX.')
-    with connect() as c:
+    with transaction() as c:
         job = c.execute('SELECT status FROM jobs WHERE id=?', (int(job_id),)).fetchone()
         if not job or job['status'] != 'Open':
             raise ValueError('This job is no longer available.')
@@ -112,7 +129,7 @@ def applications(email=None):
         sql += ' WHERE a.email=?'
         args=(email.strip().lower(),)
     sql += ' ORDER BY a.id DESC'
-    with connect() as c:
+    with transaction() as c:
         return [dict(r) for r in c.execute(sql,args)]
 
 
@@ -120,7 +137,67 @@ def update_hr_status(application_id, status):
     statuses={'Submitted','Under Review','Interview Invited','Shortlisted','Not Selected'}
     if status not in statuses:
         raise ValueError('Invalid HR status.')
-    with connect() as c:
+    with transaction() as c:
         cur=c.execute('UPDATE applications SET hr_status=? WHERE id=?',(status,int(application_id)))
         if not cur.rowcount:
             raise ValueError('Application not found.')
+
+
+def interviews(email=None):
+    sql = """SELECT a.id, a.applicant_name, a.hr_status, j.title AS job_title,
+                    COALESCE(i.status, 'Requested') AS status, i.scheduled_at,
+                    COALESCE(i.instructions, '') AS instructions
+             FROM applications a JOIN jobs j ON j.id = a.job_id
+             LEFT JOIN interviews i ON i.application_id = a.id
+             WHERE (i.application_id IS NOT NULL OR a.hr_status = 'Interview Invited')"""
+    params = ()
+    if email is not None:
+        sql += ' AND a.email = ?'
+        params = (email.strip().lower(),)
+    sql += ' ORDER BY i.scheduled_at IS NULL, i.scheduled_at, a.id DESC'
+    with transaction() as c:
+        return [dict(row) for row in c.execute(sql, params)]
+
+
+def get_application(application_id):
+    with transaction() as c:
+        row = c.execute("""SELECT a.*, j.title AS job_title, j.description, j.requirements
+                           FROM applications a JOIN jobs j ON a.job_id = j.id
+                           WHERE a.id = ?""", (int(application_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def save_interview(application_id, status, scheduled_at, instructions):
+    if status not in INTERVIEW_STATUSES:
+        raise ValueError('Select a valid interview status.')
+    if scheduled_at:
+        try:
+            date = datetime.fromisoformat(scheduled_at)
+            if date.tzinfo or len(scheduled_at.strip()) < 16:
+                raise ValueError
+            scheduled_at = date.isoformat(sep=' ', timespec='seconds')
+        except ValueError as exc:
+            raise ValueError('Enter a date and time in Asia/Manila.') from exc
+    if status == 'Scheduled' and not scheduled_at:
+        raise ValueError('Choose a date and time before scheduling.')
+    if status == 'Requested':
+        scheduled_at = None
+    with transaction() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute("""SELECT a.hr_status, i.status AS interview_status
+                           FROM applications a LEFT JOIN interviews i ON i.application_id = a.id
+                           WHERE a.id = ?""", (int(application_id),)).fetchone()
+        if not row:
+            raise ValueError('Application not found.')
+        if not row['interview_status'] and row['hr_status'] not in ('Shortlisted', 'Interview Invited'):
+            raise ValueError('Shortlist or invite this applicant before creating an interview.')
+        if status in ('Requested', 'Scheduled') and row['hr_status'] == 'Not Selected':
+            raise ValueError('Update the HR decision before inviting this applicant again.')
+        c.execute("""INSERT INTO interviews (application_id, status, scheduled_at, instructions)
+                     VALUES (?, ?, ?, ?)
+                     ON CONFLICT(application_id) DO UPDATE SET status = excluded.status,
+                         scheduled_at = excluded.scheduled_at, instructions = excluded.instructions""",
+                  (int(application_id), status, scheduled_at, (instructions or '').strip()))
+        if status in ('Requested', 'Scheduled'):
+            c.execute("UPDATE applications SET hr_status = 'Interview Invited' WHERE id = ?",
+                      (int(application_id),))
