@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+uploads/*
+!uploads/.gitkeep
+database/*.db
+ml/model_files/
+.env
