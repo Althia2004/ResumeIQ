@@ -38,7 +38,7 @@ BADGE_TONES = {
     "Open": "green", "Scheduled": "green", "Good Fit": "green", "Shortlisted": "green",
     "Requested": "amber", "Under Review": "amber", "Needs follow-up": "amber",
     "Awaiting update": "amber", "Potential Fit": "amber", "Model Not Connected": "amber",
-    "Not Selected": "rose", "No Fit": "rose", "Cancelled": "rose",
+    "Not Selected": "rose", "No Fit": "rose", "Cancelled": "rose", "Screening failed": "rose",
     "Closed": "gray", "Not screened": "gray",
 }
 

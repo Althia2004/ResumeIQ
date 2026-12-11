@@ -1,4 +1,5 @@
 """Applicant pages and resume submission callbacks."""
+import logging
 import re
 import shutil
 import uuid
@@ -8,10 +9,12 @@ from pathlib import Path
 import gradio as gr
 
 from database.db import ROOT, applications, create_application, get_job, interviews, open_jobs
+from ml.inference import screen_application
 from ui import badge, button, date_label, empty, esc, heading, navigation, section, stats, table
 
 UPLOAD_DIR = ROOT / "uploads"
 MAX_BYTES = 8 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 def choices():
@@ -45,19 +48,35 @@ def submit(job_id, name, email, file_path):
         return '⚠️ Maximum file size: 8 MB.'
     if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email.strip()):
         return '⚠️ Enter a valid email address.'
-    dest=None
     try:
-        content=extract_resume(path)
-        if len(content.strip()) < 20:
-            raise ValueError('Insufficient extractable text. Try a text-based resume.')
-        UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
-        dest=UPLOAD_DIR / f'{uuid.uuid4().hex}{path.suffix.lower()}'
-        shutil.copyfile(path,dest)
-        new_id=create_application(job_id,name,email,path.name,dest,content)
-        return f'✅ Application #{new_id} submitted. Current HR status: Submitted.'
-    except Exception as exc:
-        if dest and dest.exists(): dest.unlink()
+        content = extract_resume(path)
+    except ValueError as exc:
         return f'⚠️ {exc}'
+    except Exception as exc:
+        LOGGER.warning("Resume extraction failed (%s).", type(exc).__name__)
+        return '⚠️ The resume could not be read. Upload a valid, text-based PDF or DOCX.'
+    if len(content.strip()) < 20:
+        return '⚠️ Insufficient extractable text. Try a text-based resume.'
+
+    dest = UPLOAD_DIR / f'{uuid.uuid4().hex}{path.suffix.lower()}'
+    try:
+        UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(path,dest)
+        new_id = create_application(job_id, name, email, path.name, dest, content)
+    except ValueError as exc:
+        dest.unlink(missing_ok=True)
+        return f'⚠️ {exc}'
+    except Exception as exc:
+        LOGGER.warning("Application save failed (%s).", type(exc).__name__)
+        dest.unlink(missing_ok=True)
+        return '⚠️ The application could not be saved. Please try again.'
+
+    # Screening errors must not roll back the application or remove its original resume.
+    try:
+        screen_application(new_id)
+    except Exception as exc:
+        LOGGER.warning("Could not save screening for application %s (%s).", new_id, type(exc).__name__)
+    return f'✅ Application #{new_id} submitted. Current HR status: Submitted.'
 
 
 

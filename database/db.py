@@ -1,4 +1,4 @@
-"""ResumeIQ SQLite storage. Local development only: no authentication yet."""
+"""ResumeIQ SQLite storage."""
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -58,6 +58,17 @@ def initialize():
           ),
           scheduled_at TEXT,
           instructions TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS ai_screenings (
+          application_id INTEGER PRIMARY KEY REFERENCES applications(id),
+          model_id TEXT NOT NULL,
+          model_version TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('Screened', 'Screening failed')),
+          fit_label TEXT CHECK (fit_label IN ('Good Fit', 'Potential Fit', 'No Fit')),
+          error_details TEXT,
+          screened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CHECK ((status = 'Screened' AND fit_label IS NOT NULL AND error_details IS NULL)
+              OR (status = 'Screening failed' AND fit_label IS NULL AND error_details IS NOT NULL))
         );
         ''')
         n = c.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
@@ -122,8 +133,10 @@ def create_application(job_id, name, email, stored_name, stored_path, resume_tex
 def applications(email=None):
     sql='''SELECT a.id, a.applicant_name, a.email, a.hr_status, a.ai_status,
                   a.created_at, a.resume_filename, a.resume_text, a.resume_path,
+                  s.status AS screening_status,
                   j.id AS job_id,j.title AS job_title,j.description,j.requirements
-           FROM applications a JOIN jobs j ON a.job_id=j.id'''
+           FROM applications a JOIN jobs j ON a.job_id=j.id
+           LEFT JOIN ai_screenings s ON s.application_id=a.id'''
     args=()
     if email:
         sql += ' WHERE a.email=?'
@@ -161,10 +174,28 @@ def interviews(email=None):
 
 def get_application(application_id):
     with transaction() as c:
-        row = c.execute("""SELECT a.*, j.title AS job_title, j.description, j.requirements
+        row = c.execute("""SELECT a.*, j.title AS job_title, j.description, j.requirements,
+                                  s.model_id, s.model_version, s.status AS screening_status,
+                                  s.fit_label, s.error_details, s.screened_at
                            FROM applications a JOIN jobs j ON a.job_id = j.id
+                           LEFT JOIN ai_screenings s ON s.application_id = a.id
                            WHERE a.id = ?""", (int(application_id),)).fetchone()
         return dict(row) if row else None
+
+
+def save_screening(application_id, model_id, model_version, *, fit_label=None, error_details=None):
+    status = 'Screened' if fit_label else 'Screening failed'
+    with transaction() as c:
+        c.execute("""INSERT INTO ai_screenings
+                       (application_id, model_id, model_version, status, fit_label, error_details)
+                     VALUES (?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(application_id) DO UPDATE SET model_id = excluded.model_id,
+                       model_version = excluded.model_version, status = excluded.status,
+                       fit_label = excluded.fit_label, error_details = excluded.error_details,
+                       screened_at = CURRENT_TIMESTAMP""",
+                  (application_id, model_id, model_version, status, fit_label, error_details))
+        c.execute('UPDATE applications SET ai_status = ? WHERE id = ?',
+                  (fit_label or 'Not screened', application_id))
 
 
 def save_interview(application_id, status, scheduled_at, instructions):

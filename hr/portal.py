@@ -1,6 +1,8 @@
 """HR workspace, resume review, and interview scheduling."""
 from collections import Counter
-from pathlib import Path
+from datetime import UTC, datetime
+import logging
+from zoneinfo import ZoneInfo
 
 import gradio as gr
 
@@ -8,12 +10,15 @@ from database.db import (
     INTERVIEW_STATUSES, ROOT, add_job, all_jobs, applications, get_application,
     interviews, save_interview, update_hr_status,
 )
-from ml.inference import FIT_LABELS, model_status, predict_fit
+from hr.access import authorized, hr_only, resume_source
+from ml.inference import FIT_LABELS, screen_application
 from ui import badge, button, date_label, empty, esc, heading, navigation, section, stats, table
 
 PAGES = ("Dashboard", "Job Openings", "Applicants", "AI Resume Analysis", "Interviews")
 HR_STATUSES = ("Submitted", "Under Review", "Interview Invited", "Shortlisted", "Not Selected")
 RESUME_ROOT = ROOT / "uploads"
+LOGGER = logging.getLogger(__name__)
+MANILA = ZoneInfo("Asia/Manila")
 
 
 def choices(records):
@@ -26,7 +31,11 @@ def options(choices, value):
 
 
 def recommendation(record):
-    return record["ai_status"] if record["ai_status"] in FIT_LABELS else "Not screened"
+    if record["screening_status"] == "Screened" and record["ai_status"] in FIT_LABELS:
+        return record["ai_status"]
+    if record["screening_status"] == "Screening failed":
+        return "Screening failed"
+    return "Not screened"
 
 
 def dashboard_data():
@@ -35,10 +44,13 @@ def dashboard_data():
     scheduled = sum(row["status"] == "Scheduled" for row in interviews())
     pending = sum(a["hr_status"] in ("Submitted", "Under Review") for a in records)
     breakdown = Counter(recommendation(a) for a in records)
+    categories = ("No Fit", "Potential Fit", "Good Fit", "Not screened")
+    if breakdown["Screening failed"]:
+        categories = (*categories, "Screening failed")
     bars = "".join(f'<div class="screening-bar"><span>{esc(label)}</span>'
                    f'<progress aria-label="{esc(label)}" value="{breakdown[label]}" max="{len(records) or 1}"></progress>'
                    f'<span>{breakdown[label]}</span></div>'
-                   for label in ("No Fit", "Potential Fit", "Good Fit", "Not screened"))
+                   for label in categories)
     return (
         stats([("Active vacancies", vacancies, "Open to applicants"),
                ("Applications received", len(records), "All submitted applications"),
@@ -72,24 +84,49 @@ def load_queue(query, job, label, status, selected):
 def profile(app_id):
     record = get_application(app_id) if app_id else None
     if not record:
-        return empty("Choose an application to review."), gr.update(value=None, interactive=False), None
-    source = Path(record["resume_path"]).resolve()
-    download = source if source.is_relative_to(RESUME_ROOT.resolve()) and source.is_file() else None
+        return empty("Choose an application to review."), "", None
+    source = resume_source(record, RESUME_ROOT)
+    download = (f'<a class="resume-download" href="/hr/resumes/{record["id"]}">Download uploaded resume</a>'
+                if source else empty("Original resume file unavailable."))
     text = (f"<div class='job-info'><h3>{esc(record['applicant_name'])}</h3>"
             f"<p class='muted'>{esc(record['job_title'])} · APP-{record['id']:04d} · {esc(record['email'])}</p>"
             f"<h3>Job description</h3><p class='preview'>{esc(record['description'])}</p>"
             f"<h3>Requirements</h3><p class='preview'>{esc(record['requirements'])}</p>"
             f"<h3>Extracted resume text</h3><pre class='preview resume-text' tabindex='0' "
             f"aria-label='Extracted resume text'>{esc(record['resume_text'][:6000])}</pre></div>")
-    return text, gr.update(value=str(download) if download else None, interactive=bool(download)), record["hr_status"]
+    return text, download, record["hr_status"]
 
 
 def screening(app_id):
     record = get_application(app_id) if app_id else None
-    fit = predict_fit(record["resume_text"], record["description"]) if record else None
-    if fit in FIT_LABELS:
-        return f"<p>{badge(fit)}</p><p class='muted'>Enhanced SVM · Model D</p>"
-    return f"<p>{badge('Model Not Connected')}</p><p class='muted'>{esc(model_status())}</p>"
+    if not record:
+        return empty("Choose an application to view its saved screening result.")
+    if not record["screening_status"]:
+        return f"<p>{badge('Not screened')}</p><p class='muted'>Run Model D to screen this application.</p>"
+
+    date = datetime.fromisoformat(record["screened_at"]).replace(tzinfo=UTC).astimezone(MANILA)
+    model = f"<p class='muted'>Enhanced SVM · Model D · {esc(record['model_version'][:12])}</p>"
+    if record["screening_status"] == "Screening failed":
+        return (f"<p>{badge('Screening failed')}</p>{model}"
+                f"<p class='muted'>Last attempt {esc(date_label(date.isoformat(), include_time=True))}</p>"
+                f"<p>{esc(record['error_details'])}</p>")
+    return (f"<p>{badge(record['fit_label'])}</p>{model}"
+            f"<p class='muted'>Screened on {esc(date_label(date.isoformat(), include_time=True))}</p>"
+            "<p class='muted'>Experimental recommendation from synthetic AI-labeled research data. "
+            "Review the resume and record the HR decision independently.</p>")
+
+
+def screen_selected(app_id):
+    if not app_id:
+        return "⚠️ Choose an application to screen."
+    try:
+        status = screen_application(app_id)
+    except Exception as exc:
+        LOGGER.warning("Could not save manual screening for application %s (%s).", app_id, type(exc).__name__)
+        return "⚠️ The screening attempt could not be saved. Please try again."
+    if status == "Screened":
+        return "✅ Screening complete. The recommendation was saved."
+    return "⚠️ Screening failed. See the details above."
 
 
 def save_job(title, department, description, requirements):
@@ -146,8 +183,22 @@ def save_schedule(app_id, status, date, instructions):
 
 def review_controls():
     text = gr.HTML(empty("Choose an application to review."), padding=False)
-    download = gr.DownloadButton("Download uploaded resume", interactive=False, scale=0)
+    download = gr.HTML(padding=False)
     return text, download
+
+
+def render_jobs():
+    counts = Counter(record["job_id"] for record in applications())
+    openings = []
+    for vacancy in all_jobs():
+        job_id = vacancy["id"]
+        openings.append(
+            f'<details class="section-card job-opening"><summary><strong>{esc(vacancy["title"])}</strong>'
+            f'<span class="muted">{esc(vacancy["department"])} · {counts[job_id]} applications</span>'
+            f'{badge(vacancy["status"])}</summary><p class="preview">{esc(vacancy["description"])}</p>'
+            f'<h3>Requirements</h3><p class="preview">{esc(vacancy["requirements"])}</p></details>'
+        )
+    return '<div class="job-list">' + "".join(openings) + "</div>" if openings else empty("No current roles.")
 
 
 def build(nav, role):
@@ -187,7 +238,7 @@ def build(nav, role):
             with gr.Row(elem_classes="bar"):
                 section("Current roles")
                 reload_jobs = button("Refresh openings")
-            job_list = gr.Column(elem_classes="stack")
+            job_list = gr.HTML(padding=False)
 
     with gr.Column(visible=False, elem_classes="portal-page") as applicants:
         heading("Applicants", "Review submissions and filter screening recommendations.")
@@ -196,7 +247,8 @@ def build(nav, role):
                 search = gr.Textbox(label="Search applicants", placeholder="Name, email, role or ID", scale=2)
                 job_filter = gr.Dropdown(label="Job opening", choices=[("All openings", "")], value="")
                 ai_filter = gr.Dropdown(label="Recommendation", value="",
-                                        choices=[("All recommendations", ""), *FIT_LABELS, "Not screened"])
+                                        choices=[("All recommendations", ""), *FIT_LABELS,
+                                                 "Not screened", "Screening failed"])
                 hr_filter = gr.Dropdown(label="HR status", choices=[("All statuses", ""), *HR_STATUSES], value="")
                 refresh_queue = button("Refresh")
             with gr.Column(elem_classes="section-card"):
@@ -218,7 +270,7 @@ def build(nav, role):
             with gr.Row(elem_classes=["section-card", "bar"]):
                 analysis_choice = gr.Dropdown(label="Application to analyze", choices=[])
                 refresh_analysis = button("Refresh applicants")
-            with gr.Row(elem_classes="split"):
+            with gr.Row(elem_classes=["split", "analysis-layout"]):
                 with gr.Column(scale=2, elem_classes="section-card"):
                     section("Applicant profile")
                     evidence, download = review_controls()
@@ -226,6 +278,8 @@ def build(nav, role):
                     with gr.Column(elem_classes="section-card"):
                         section("AI screening recommendation")
                         result = gr.HTML(screening(None), padding=False)
+                        run_screening = button("Run screening", primary=True)
+                        screen_notice = gr.Markdown(elem_classes="feedback")
                     with gr.Column(elem_classes="section-card"):
                         section("Human review")
                         analysis_status = gr.Dropdown(label="Manual HR status", choices=HR_STATUSES, value=None)
@@ -264,59 +318,48 @@ def build(nav, role):
     new_opening.click(lambda: gr.update(visible=True), outputs=job_form, queue=False)
     hide_form.click(lambda: gr.update(visible=False), outputs=job_form, queue=False)
     view_queue.click(lambda: "Applicants", outputs=nav, queue=False)
-    add.click(save_job, [title, department, description, requirements], job_notice, api_name="create_job")
-
-    with job_list:
-        @gr.render(triggers=[nav.change, role.change, reload_jobs.click, job_notice.change],
-                   inputs=[nav, role], show_progress="hidden")
-        def render_jobs(page, workspace):
-            if page != "Job Openings" or workspace != "HR":
-                return
-            counts = {}
-            for record in applications():
-                job_id = record["job_id"]
-                counts[job_id] = counts.get(job_id, 0) + 1
-            for vacancy in all_jobs():
-                job_id = vacancy["id"]
-                with gr.Accordion(f"{vacancy['title']} · {vacancy['department']} · {vacancy['status']}", open=False,
-                                  elem_classes=["section-card", "job-opening"], key=("opening", job_id)):
-                    gr.HTML(f"<p>{badge(vacancy['status'])} <span class='muted'>{counts.get(job_id, 0)} applications</span></p>"
-                            f"<p class='preview'>{esc(vacancy['description'])}</p><h3>Requirements</h3>"
-                            f"<p class='preview'>{esc(vacancy['requirements'])}</p>", padding=False)
+    add.click(hr_only(save_job), [title, department, description, requirements], job_notice,
+              api_name="create_job").success(hr_only(render_jobs), outputs=job_list, show_progress="hidden")
+    reload_jobs.click(hr_only(render_jobs), outputs=job_list, show_progress="hidden")
 
     queue_inputs = [search, job_filter, ai_filter, hr_filter, applicant_choice]
     queue_outputs = [job_filter, queue, applicant_choice]
     gr.on([search.input, job_filter.input, ai_filter.input, hr_filter.input, refresh_queue.click],
-          load_queue, queue_inputs, queue_outputs, show_progress="hidden")
-    applicant_choice.change(profile, applicant_choice, [queue_profile, queue_resume, queue_status],
+          hr_only(load_queue), queue_inputs, queue_outputs, show_progress="hidden")
+    applicant_choice.change(hr_only(profile), applicant_choice, [queue_profile, queue_resume, queue_status],
                             show_progress="hidden")
-    queue_save.click(save_status, [applicant_choice, queue_status], queue_notice, api_name="update_hr_status").then(
-        load_queue, queue_inputs, queue_outputs, show_progress="hidden")
+    queue_save.click(hr_only(save_status), [applicant_choice, queue_status], queue_notice,
+                     api_name="update_hr_status").success(hr_only(load_queue), queue_inputs, queue_outputs,
+                                                          show_progress="hidden")
 
     def choose_analysis(selected):
         return options(choices(applications()), selected), "AI Resume Analysis"
 
-    open_analysis.click(choose_analysis, applicant_choice, [analysis_choice, nav], show_progress="hidden")
-    refresh_analysis.click(lambda value: options(choices(applications()), value),
+    open_analysis.click(hr_only(choose_analysis), applicant_choice, [analysis_choice, nav], show_progress="hidden")
+    refresh_analysis.click(hr_only(lambda value: options(choices(applications()), value)),
                            analysis_choice, analysis_choice, show_progress="hidden")
-    analysis_choice.change(profile, analysis_choice, [evidence, download, analysis_status], show_progress="hidden")
-    analysis_choice.change(screening, analysis_choice, result, show_progress="hidden")
-    analysis_save.click(save_status, [analysis_choice, analysis_status], analysis_notice)
+    analysis_choice.change(hr_only(profile), analysis_choice, [evidence, download, analysis_status], show_progress="hidden")
+    analysis_choice.change(hr_only(screening), analysis_choice, result, show_progress="hidden")
+    run_screening.click(hr_only(screen_selected), analysis_choice, screen_notice,
+                        api_name="screen_application").success(
+        hr_only(screening), analysis_choice, result, show_progress="hidden")
+    analysis_save.click(hr_only(save_status), [analysis_choice, analysis_status], analysis_notice)
 
     edit_interview.click(lambda: gr.update(visible=True), outputs=interview_form, queue=False)
     close_form.click(lambda: gr.update(visible=False), outputs=interview_form, queue=False)
     interview_inputs = [interview_choice, status_choice, date, instructions]
     interview_outputs = [pipeline, schedule, shortlisted, interview_choice]
-    interview_choice.change(interview_fields, interview_choice, [status_choice, date, instructions],
+    interview_choice.change(hr_only(interview_fields), interview_choice, [status_choice, date, instructions],
                             show_progress="hidden")
-    refresh_interviews.click(interview_data, interview_choice, interview_outputs, show_progress="hidden")
-    schedule_button.click(save_schedule, interview_inputs,
+    refresh_interviews.click(hr_only(interview_data), interview_choice, interview_outputs, show_progress="hidden")
+    schedule_button.click(hr_only(save_schedule), interview_inputs,
                           [interview_notice, *interview_outputs, status_choice, date, instructions],
                           api_name="save_interview")
 
-    def refresh_page(page, workspace, query, job, fit, status, selected, for_analysis, for_interview):
-        updates = [gr.skip() for _ in range(11)]
-        if workspace != "HR":
+    def refresh_page(page, workspace, query, job, fit, status, selected, for_analysis, for_interview,
+                     request: gr.Request):
+        updates = [gr.skip() for _ in range(12)]
+        if workspace != "HR" or not authorized(request.request):
             return updates
         if page == "Dashboard":
             updates[:3] = dashboard_data()
@@ -326,9 +369,11 @@ def build(nav, role):
             updates[6] = options(choices(applications()), for_analysis)
         elif page == "Interviews":
             updates[7:11] = interview_data(for_interview)
+        elif page == "Job Openings":
+            updates[11] = render_jobs()
         return updates
 
     gr.on([nav.change, role.change], refresh_page,
           [nav, role, *queue_inputs, analysis_choice, interview_choice],
-          [metrics, latest, labels, *queue_outputs, analysis_choice, *interview_outputs],
+          [metrics, latest, labels, *queue_outputs, analysis_choice, *interview_outputs, job_list],
           show_progress="hidden")

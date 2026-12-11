@@ -85,6 +85,11 @@ html, body, gradio-app { background: #f5f7fb !important; }
 #resumeiq .role-switch [data-testid="block-info"], #resumeiq .role-switch label { color: #c5d3e4; font-size: 12px; }
 #resumeiq .role-switch label { min-height: 36px; border-radius: 7px; padding: 0 11px; }
 #resumeiq .local-note { color: #a9bcd6; font-size: 11px; margin: 0; }
+#resumeiq .hr-sign-out { color: #fff; background: #294565 !important; font-size: 12px; padding: 5px 9px; border-radius: 6px; }
+#resumeiq .hr-sign-in { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+#resumeiq .hr-sign-in label { display: grid; gap: 6px; }
+#resumeiq .hr-sign-in input { padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--ink); background: var(--canvas); }
+#resumeiq .hr-submit { padding: 10px 16px; border-radius: 8px; color: #fff; background: var(--accent); }
 #resumeiq .main-area { flex: 1; min-width: 0; background: var(--canvas); }
 #resumeiq .workspace, #resumeiq .portal-page { gap: 0; min-width: 0; }
 #resumeiq .page-heading {
@@ -133,7 +138,11 @@ html, body, gradio-app { background: #f5f7fb !important; }
 #resumeiq .section-card .form > .block { padding: 0; }
 #resumeiq .feedback { min-height: 0 !important; }
 #resumeiq .feedback:not(:has(p:not(:empty))) { display: none; }
-#resumeiq .job-opening :is(button, button span, button svg) { color: var(--ink) !important; }
+#resumeiq .job-list { display: grid; gap: 16px; }
+#resumeiq .job-opening summary { cursor: pointer; color: var(--ink); }
+#resumeiq .job-opening summary :is(.muted, .badge) { margin-left: 12px; }
+#resumeiq .job-opening[open] summary { margin-bottom: 12px; }
+#resumeiq .resume-download { display: inline-block; padding: 8px 0; font-weight: 650; }
 #resumeiq :is(button:disabled, a[aria-disabled="true"]) { color: var(--muted) !important; }
 #resumeiq .resume-upload { max-width: 580px; background: var(--canvas); border: 1px dashed #b6c5da; border-radius: 12px; }
 #resumeiq .resume-upload :is([data-testid="block-info"], legend) {
@@ -174,6 +183,9 @@ html, body, gradio-app { background: #f5f7fb !important; }
 @media (max-width: 1100px) {
   #resumeiq .sidebar { flex-basis: 214px; width: 214px; }
   #resumeiq .portal-nav label { padding-inline: 19px; }
+}
+@media (max-width: 1040px) {
+  #resumeiq .analysis-layout { flex-direction: column; }
 }
 @media (max-width: 760px) {
   #resumeiq { flex-direction: column; }
