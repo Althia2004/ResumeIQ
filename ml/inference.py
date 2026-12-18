@@ -50,7 +50,7 @@ def load_predictor():
     return predictor
 
 
-def predict_fit(resume_text, job_description):
+def _prediction(resume_text, job_description):
     if not resume_text.strip() or not job_description.strip():
         raise ScreeningError("The resume and job description both need readable text.")
     try:
@@ -63,13 +63,41 @@ def predict_fit(resume_text, job_description):
     if not semantic_clean(resume_text) or not semantic_clean(job_description):
         raise ScreeningError("The resume or job description is empty after Model D preprocessing.")
     try:
-        label = predictor.predict(resume_text, job_description)["label"]
-        if label not in FIT_LABELS:
+        result = predictor.predict(resume_text, job_description)
+        if result["label"] not in FIT_LABELS:
             raise ValueError("Unknown Model D label.")
-        return label
+        return result
     except Exception as error:
         LOGGER.warning("Model D prediction failed (%s).", type(error).__name__)
         raise ScreeningError("Model D could not generate a recommendation. Try running screening again.") from error
+
+
+def predict_fit(resume_text, job_description):
+    return _prediction(resume_text, job_description)["label"]
+
+
+def _job_text(record):
+    if not record["description"].strip():
+        raise ScreeningError("The job description is missing.")
+    text = f"Job Title: {record['job_title']}\n\n{record['description']}"
+    if record["requirements"].strip():
+        text += "\n\nRequirements:\n" + record["requirements"]
+    return text
+
+
+def reproduced_scores(record):
+    """Recompute current scores without saving or replacing the recorded recommendation."""
+    if (record["screening_status"] != "Screened" or record["model_id"] != MODEL_ID
+            or record["model_version"] != MODEL_VERSION):
+        return None
+    try:
+        with SCREEN_LOCK:
+            result = _prediction(record["resume_text"], _job_text(record))
+    except ScreeningError:
+        return None
+    if result["label"] != record["fit_label"]:
+        return None
+    return result.get("decision_scores")
 
 
 def screen_application(application_id):
@@ -78,12 +106,7 @@ def screen_application(application_id):
         if record is None:
             raise ValueError("Application not found.")
         try:
-            if not record["description"].strip():
-                raise ScreeningError("The job description is missing.")
-            job_text = f"Job Title: {record['job_title']}\n\n{record['description']}"
-            if record["requirements"].strip():
-                job_text += "\n\nRequirements:\n" + record["requirements"]
-            label = predict_fit(record["resume_text"], job_text)
+            label = predict_fit(record["resume_text"], _job_text(record))
         except ScreeningError as error:
             save_screening(application_id, MODEL_ID, MODEL_VERSION, error_details=str(error))
             return "Screening failed"

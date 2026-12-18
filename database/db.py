@@ -146,6 +146,36 @@ def applications(email=None):
         return [dict(r) for r in c.execute(sql,args)]
 
 
+def applicant_page(query, job, label, status, page, size=10):
+    """Count and fetch one filtered page from the same SQLite snapshot."""
+    source = """ FROM applications a JOIN jobs j ON j.id = a.job_id
+                 LEFT JOIN ai_screenings s ON s.application_id = a.id"""
+    clauses, args = [], []
+    for field, value in (("a.job_id", job), ("a.hr_status", status),
+                         ("COALESCE(s.fit_label, s.status, 'Not screened')", label)):
+        if value:
+            clauses.append(field + " = ?")
+            args.append(value)
+    term = (query or "").strip().casefold()
+    if term:
+        clauses.append("""instr(casefold(a.applicant_name || ' ' || a.email || ' ' ||
+                        j.title || printf(' APP-%04d #%d', a.id, a.id)), ?) > 0""")
+        args.append(term)
+    if clauses:
+        source += " WHERE " + " AND ".join(clauses)
+    with transaction() as c:
+        c.create_function("casefold", 1, str.casefold)
+        c.execute("BEGIN")
+        total = c.execute("SELECT COUNT(*)" + source, args).fetchone()[0]
+        pages = max(1, (total + size - 1) // size)
+        page = max(1, min(int(page or 1), pages))
+        offset = (page - 1) * size
+        sql = """SELECT a.id, a.applicant_name, j.title AS job_title, a.hr_status,
+                        s.fit_label AS ai_status, s.status AS screening_status""" + source
+        rows = c.execute(sql + " ORDER BY a.id DESC LIMIT ? OFFSET ?", [*args, size, offset])
+        return [dict(row) for row in rows], total, page, pages, offset
+
+
 def update_hr_status(application_id, status):
     statuses={'Submitted','Under Review','Interview Invited','Shortlisted','Not Selected'}
     if status not in statuses:

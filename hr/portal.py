@@ -2,16 +2,17 @@
 from collections import Counter
 from datetime import UTC, datetime
 import logging
+import math
 from zoneinfo import ZoneInfo
 
 import gradio as gr
 
 from database.db import (
-    INTERVIEW_STATUSES, ROOT, add_job, all_jobs, applications, get_application,
+    INTERVIEW_STATUSES, ROOT, add_job, all_jobs, applicant_page, applications, get_application,
     interviews, save_interview, update_hr_status,
 )
 from hr.access import authorized, hr_only, resume_source
-from ml.inference import FIT_LABELS, screen_application
+from ml.inference import FIT_LABELS, reproduced_scores, screen_application
 from ui import badge, button, date_label, empty, esc, heading, navigation, section, stats, table
 
 PAGES = ("Dashboard", "Job Openings", "Applicants", "AI Resume Analysis", "Interviews")
@@ -63,22 +64,23 @@ def dashboard_data():
     )
 
 
-def load_queue(query, job, label, status, selected):
+def load_queue(query, job, label, status, selected, page=1):
     jobs = [(j["title"], str(j["id"])) for j in all_jobs()]
     if not any(key == job for _, key in jobs):
         job = ""
     job_options = options([("All openings", ""), *jobs], job)
     job = job_options["value"]
-    term = (query or "").strip().casefold()
-    records = [a for a in applications()
-               if (not job or str(a["job_id"]) == job)
-               and (not label or recommendation(a) == label)
-               and (not status or a["hr_status"] == status)
-               and term in f"{a['applicant_name']} {a['email']} {a['job_title']} APP-{a['id']:04d} #{a['id']}".casefold()]
+    records, total, page, pages, offset = applicant_page(query, job, label, status, page)
     roster = table(("Applicant", "Applied role", "AI screening", "HR status"),
                    [(a["applicant_name"], a["job_title"], recommendation(a), a["hr_status"]) for a in records],
                    badges=(2, 3), empty_message="No applications match these filters.")
-    return job_options, roster, options(choices(records), selected)
+    summary = (f'<span class="muted" role="status">Showing {offset + bool(total)}–'
+               f'{offset + len(records)} of {total} applicants</span>')
+    start = max(1, min(page - 2, pages - 4))
+    numbers = [str(i) for i in range(start, min(start + 5, pages + 1))]
+    return (job_options, roster, options(choices(records), selected), summary,
+            gr.update(choices=numbers, value=str(page)), gr.update(interactive=page > 1),
+            gr.update(interactive=page < pages))
 
 
 def profile(app_id):
@@ -97,21 +99,51 @@ def profile(app_id):
     return text, download, record["hr_status"]
 
 
+def score_breakdown(record):
+    scores = reproduced_scores(record)
+    if (not scores or len(scores) != len(FIT_LABELS)
+            or not all(isinstance(x, (float, int)) and math.isfinite(x) for x in scores)
+            or FIT_LABELS[scores.index(max(scores))] != record["fit_label"]):
+        return '<p class="muted">Score breakdown unavailable. The saved result could not be verified.</p>'
+
+    # Stable softmax for display only. Allocate tenths by largest remainder to total 100.0%.
+    peak = max(scores)
+    weights = [math.exp(score - peak) for score in scores]
+    exact = [1000 * weight / sum(weights) for weight in weights]
+    units = [math.floor(value) for value in exact]
+    order = sorted(range(len(units)), key=lambda i: exact[i] - units[i], reverse=True)
+    for i in order[:1000 - sum(units)]:
+        units[i] += 1
+    bars = "".join(
+        f'<div class="screening-bar"><span>{label}</span>'
+        f'<progress aria-label="{label} normalized decision-score share" '
+        f'value="{share}" max="1000"></progress><strong>{share / 10:.1f}%</strong></div>'
+        for label, share in zip(FIT_LABELS, units)
+    )
+    raw = " / ".join(f"{score:+.4f}" for score in scores)
+    return ('<div class="score-breakdown"><strong>Normalized decision-score shares</strong>'
+            '<p class="muted">Not probabilities or confidence. Softmax applied to scores '
+            'recomputed from the current resume and job.</p>'
+            f'<div class="screening-bars">{bars}</div>'
+            f'<p class="muted">Raw scores in the same order<br>{raw}</p></div>')
+
+
 def screening(app_id):
     record = get_application(app_id) if app_id else None
     if not record:
         return empty("Choose an application to view its saved screening result.")
     if not record["screening_status"]:
-        return f"<p>{badge('Not screened')}</p><p class='muted'>Run Model D to screen this application.</p>"
+        return f"<p>{badge('Not screened')}</p><p class='muted'>Score breakdown unavailable. Run Model D to screen this application.</p>"
 
     date = datetime.fromisoformat(record["screened_at"]).replace(tzinfo=UTC).astimezone(MANILA)
     model = f"<p class='muted'>Enhanced SVM · Model D · {esc(record['model_version'][:12])}</p>"
     if record["screening_status"] == "Screening failed":
         return (f"<p>{badge('Screening failed')}</p>{model}"
                 f"<p class='muted'>Last attempt {esc(date_label(date.isoformat(), include_time=True))}</p>"
-                f"<p>{esc(record['error_details'])}</p>")
+                f"<p>{esc(record['error_details'])}</p><p class='muted'>Score breakdown unavailable.</p>")
     return (f"<p>{badge(record['fit_label'])}</p>{model}"
             f"<p class='muted'>Screened on {esc(date_label(date.isoformat(), include_time=True))}</p>"
+            f"{score_breakdown(record)}"
             "<p class='muted'>Experimental recommendation from synthetic AI-labeled research data. "
             "Review the resume and record the HR decision independently.</p>")
 
@@ -253,7 +285,15 @@ def build(nav, role):
                 refresh_queue = button("Refresh")
             with gr.Column(elem_classes="section-card"):
                 section("Applicant queue")
-                queue = gr.HTML(padding=False)
+                queue = gr.HTML(padding=False, elem_classes="applicant-table")
+                with gr.Row(elem_classes="queue-pager"):
+                    summary = gr.HTML(padding=False, min_width=175, scale=1)
+                    with gr.Row(elem_classes="pager-controls"):
+                        previous = button("Previous", interactive=False)
+                        page_number = gr.Radio(["1"], value="1", label="Page", show_label=False,
+                                               container=False, interactive=True, min_width=0, scale=0,
+                                               elem_classes="page-numbers")
+                        following = button("Next", interactive=False)
             with gr.Column(elem_classes=["section-card", "details-form"]):
                 section("Review applicant")
                 applicant_choice = gr.Dropdown(label="Application", choices=[])
@@ -322,10 +362,18 @@ def build(nav, role):
               api_name="create_job").success(hr_only(render_jobs), outputs=job_list, show_progress="hidden")
     reload_jobs.click(hr_only(render_jobs), outputs=job_list, show_progress="hidden")
 
-    queue_inputs = [search, job_filter, ai_filter, hr_filter, applicant_choice]
-    queue_outputs = [job_filter, queue, applicant_choice]
-    gr.on([search.input, job_filter.input, ai_filter.input, hr_filter.input, refresh_queue.click],
-          hr_only(load_queue), queue_inputs, queue_outputs, show_progress="hidden")
+    filters = [search, job_filter, ai_filter, hr_filter, applicant_choice]
+    queue_inputs = [*filters, page_number]
+    queue_outputs = [job_filter, queue, applicant_choice, summary, page_number, previous, following]
+    gr.on([search.change, job_filter.input, ai_filter.input, hr_filter.input],
+          hr_only(load_queue), filters, queue_outputs, show_progress="hidden", trigger_mode="always_last")
+    gr.on([refresh_queue.click, page_number.input], hr_only(load_queue), queue_inputs, queue_outputs,
+          show_progress="hidden")
+    for control, step in ((previous, -1), (following, 1)):
+        def move_page(query, job, label, status, selected, current, delta=step):
+            return load_queue(query, job, label, status, selected, int(current or 1) + delta)
+
+        control.click(hr_only(move_page), queue_inputs, queue_outputs, show_progress="hidden")
     applicant_choice.change(hr_only(profile), applicant_choice, [queue_profile, queue_resume, queue_status],
                             show_progress="hidden")
     queue_save.click(hr_only(save_status), [applicant_choice, queue_status], queue_notice,
@@ -339,7 +387,8 @@ def build(nav, role):
     refresh_analysis.click(hr_only(lambda value: options(choices(applications()), value)),
                            analysis_choice, analysis_choice, show_progress="hidden")
     analysis_choice.change(hr_only(profile), analysis_choice, [evidence, download, analysis_status], show_progress="hidden")
-    analysis_choice.change(hr_only(screening), analysis_choice, result, show_progress="hidden")
+    analysis_choice.change(hr_only(screening), analysis_choice, result, show_progress="full",
+                           trigger_mode="always_last")
     run_screening.click(hr_only(screen_selected), analysis_choice, screen_notice,
                         api_name="screen_application").success(
         hr_only(screening), analysis_choice, result, show_progress="hidden")
@@ -356,24 +405,24 @@ def build(nav, role):
                           [interview_notice, *interview_outputs, status_choice, date, instructions],
                           api_name="save_interview")
 
-    def refresh_page(page, workspace, query, job, fit, status, selected, for_analysis, for_interview,
+    def refresh_page(page, workspace, query, job, fit, status, selected, current, for_analysis, for_interview,
                      request: gr.Request):
-        updates = [gr.skip() for _ in range(12)]
+        updates = [gr.skip() for _ in range(9 + len(queue_outputs))]
         if workspace != "HR" or not authorized(request.request):
             return updates
         if page == "Dashboard":
             updates[:3] = dashboard_data()
         elif page == "Applicants":
-            updates[3:6] = load_queue(query, job, fit, status, selected)
+            updates[9:] = load_queue(query, job, fit, status, selected, current)
         elif page == "AI Resume Analysis":
-            updates[6] = options(choices(applications()), for_analysis)
+            updates[3] = options(choices(applications()), for_analysis)
         elif page == "Interviews":
-            updates[7:11] = interview_data(for_interview)
+            updates[4:8] = interview_data(for_interview)
         elif page == "Job Openings":
-            updates[11] = render_jobs()
+            updates[8] = render_jobs()
         return updates
 
     gr.on([nav.change, role.change], refresh_page,
           [nav, role, *queue_inputs, analysis_choice, interview_choice],
-          [metrics, latest, labels, *queue_outputs, analysis_choice, *interview_outputs, job_list],
+          [metrics, latest, labels, analysis_choice, *interview_outputs, job_list, *queue_outputs],
           show_progress="hidden")
